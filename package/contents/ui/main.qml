@@ -5,7 +5,7 @@
 // the active application (KXmlGui apps, read over D-Bus) merged into that app's section,
 // shown first, then the Essentials (essentials.js).
 // Open it with the widget's own global shortcut (widget settings -> Keyboard Shortcuts).
-// Click a row (or Enter) to run the action; right-click (or Menu key) to change its
+// Opt in to run actions by click or Enter; right-click (or Menu key) to change a
 // shortcut. A key bound twice, or an app key taken by a desktop shortcut, is flagged.
 import QtQuick
 import QtQuick.Layouts
@@ -16,21 +16,23 @@ import org.kde.plasma.extras as PlasmaExtras
 import org.kde.kirigami as Kirigami
 import org.kde.kcmutils as KCMUtils
 import org.kde.taskmanager as TaskManager
-import "sorting.js" as Sorting
 import "essentials.js" as Essentials
+import "chinese.js" as Chinese
 
 PlasmoidItem {
     id: root
 
-    // Pin button: keep the popup open when another window gets the focus (then the list
-    // follows the active application live, see onLastWindowChanged) and after running an action.
+    // A pinned popup remains visible but does not scan other apps while unfocused.
     // For one opening only: unpinned at every opening (user's choice, 06/12: a pin remembered
     // from the last time was forgotten, and the popup then did not close on a click elsewhere).
     property bool pinned: false
+    property bool allowExecution: false
+    readonly property bool chinese: Chinese.simplified(Qt.uiLanguage || Qt.locale().name)
     hideOnWindowDeactivate: !pinned
 
     GlobalShortcuts {
         id: shortcuts
+        chinese: root.chinese
         // Section titles for KWin's themes (see kwingroups.js).
         kwinTitles: ({
             switching:  i18n("Switch Between Windows"),
@@ -45,7 +47,7 @@ PlasmoidItem {
         launchLabel: app => i18nc("@item global shortcut that starts an app", "Launch %1", app)
     }
 
-    AppShortcuts { id: appShortcuts }
+    AppShortcuts { id: appShortcuts; chinese: root.chinese }
 
     // ===== Which application was the user in? =====
     // Once our popup is open, the active window is no longer the user's application. So
@@ -68,17 +70,20 @@ PlasmoidItem {
         onActiveTaskChanged: { root.rememberActive(); root.runIfTargetActive() }
         // Filled about one second after creation: take the active window once it is there.
         // Afterwards, a window was opened or closed: forget the remembered one if it is gone.
-        onCountChanged: root.lastPid === 0 ? root.rememberActive() : root.forgetClosedWindow()
+        onCountChanged: {
+            if (root.lastPid === 0) root.rememberActive()
+            else root.forgetClosedWindow()
+        }
     }
     // The remembered window was closed (e.g. "Close Window" on the last Kate window): KWin may
     // then activate no window at all, so nothing else would replace it, and its section would
     // stay at the top of the list with actions sent to a window that no longer exists.
     function forgetClosedWindow() {
-        if (lastWindow === "" || taskOfWindow(lastWindow)) return
+        if (lastWindow === "" || taskOfWindow(lastWindow, lastPid)) return
         lastPid = 0
         lastAppId = ""
         lastAppName = ""
-        lastWindow = ""                  // onLastWindowChanged reloads an open list
+        lastWindow = ""
     }
     function rememberActive() {
         const idx = tasks.activeTask
@@ -92,38 +97,65 @@ PlasmoidItem {
         lastPid = pid
         lastWindow = String(tasks.data(idx, TaskManager.AbstractTasksModel.WinIdList) || "")
     }
-    // The remembered window's title now (it changes: other document, "modified" marker).
-    function lastWindowTitle() {
+    function pruneCache() {
+        if (!appShortcuts.cache.size) return
+        const live = new Set()
         for (let row = 0; row < tasks.count; ++row) {
             const idx = tasks.index(row, 0)
-            if (String(tasks.data(idx, TaskManager.AbstractTasksModel.WinIdList) || "") === lastWindow)
-                return String(tasks.data(idx, Qt.DisplayRole) || "")
+            const pid = Number(tasks.data(idx, TaskManager.AbstractTasksModel.AppPid) || 0)
+            const win = String(tasks.data(idx, TaskManager.AbstractTasksModel.WinIdList) || "")
+            if (pid && win) live.add(pid + ":" + win)
         }
-        return ""
-    }
-    function loadApp() {
-        appShortcuts.load(root.lastPid, root.lastWindowTitle())
+        appShortcuts.prune(live)
     }
 
-    // On opening: reload everything (shortcuts may have changed, the app too), then go back
-    // to the top once both sources have answered (see scrollToTop).
+    // Only task identity is tracked in the background. The popup has its own window:
+    // root.Window is the panel, not the window whose activation we need here.
+    readonly property string windowKey: lastPid && lastWindow ? lastPid + ":" + lastWindow : ""
+    readonly property bool viewActive: expanded && !!fullRepresentationItem
+        && fullRepresentationItem.visible && fullRepresentationItem.Window.active
+    readonly property bool busy: settle.running || shortcuts.loading || appShortcuts.loading
     property bool scrollPending: false
-    function reloadAll() {
+    function load(force) {
+        if (!viewActive) return
+        settle.stop()
+        pruneCache()
+        const idx = windowKey ? taskOfWindow(lastWindow, lastPid) : null
+        if (windowKey && !idx) { forgetClosedWindow(); return }
+        const title = idx ? String(tasks.data(idx, Qt.DisplayRole) || "") : ""
+        shortcuts.load(force)
+        appShortcuts.load(idx ? windowKey : "", idx ? lastPid : 0, title, force)
+    }
+    Timer {
+        id: settle
+        interval: 160
+        onTriggered: root.load(false)
+    }
+    onViewActiveChanged: {
+        if (viewActive) settle.restart()
+        else {
+            settle.stop()
+            shortcuts.cancel()
+            appShortcuts.cancel()
+        }
+    }
+    onWindowKeyChanged: {
+        if (!viewActive) return
+        appShortcuts.cancel()
         scrollPending = true
-        shortcuts.reload()
-        loadApp()
+        settle.restart()
     }
     // Not when the popup comes back by itself after a window action (see runLater).
     onExpandedChanged: {
         if (root.reopening) return
         toggles++
-        if (root.expanded) { pinned = false; reloadAll() }
+        if (root.expanded) {
+            pinned = false
+            allowExecution = false
+            scrollPending = true
+            if (pending) dropPending("popup reopened")
+        }
     }
-    Component.onCompleted: shortcuts.reload()
-    // A widget on the desktop (or the plasmawindowed test window) stays expanded: follow
-    // the active application live. (A pinned popup hidden for a window action reloads when it
-    // comes back: see reopenTimer.)
-    onLastWindowChanged: if (root.expanded) { scrollPending = true; loadApp() }
 
     // ===== Actions =====
     // An action runs once the popup is closed, so it acts on the window as the user left
@@ -148,11 +180,13 @@ PlasmoidItem {
     // The user's window, taken at the click: lastWindow follows the active window, and KWin
     // activates another one as soon as the popup closes (that is the very bug).
     property string targetWindow: ""
+    property int targetPid: 0
     function runLater(fn, behaviour) {
         pending = fn
         const windowAction = behaviour === "reopen" || behaviour === "hide"
         pendingWindowAction = windowAction
         targetWindow = lastWindow
+        targetPid = lastPid
         waitingFor = ""                  // a new click replaces an action still waiting
         activationTimeout.stop()
         reopenAfter = root.pinned && behaviour === "reopen"
@@ -160,10 +194,11 @@ PlasmoidItem {
         togglesAtRun = toggles
         runTimer.restart()
     }
-    function taskOfWindow(winIds) {
+    function taskOfWindow(winIds, pid) {
         for (let row = 0; row < tasks.count; ++row) {
             const idx = tasks.index(row, 0)
-            if (String(tasks.data(idx, TaskManager.AbstractTasksModel.WinIdList) || "") === winIds)
+            if (String(tasks.data(idx, TaskManager.AbstractTasksModel.WinIdList) || "") === winIds
+                && Number(tasks.data(idx, TaskManager.AbstractTasksModel.AppPid)) === pid)
                 return idx
         }
         return null
@@ -173,6 +208,11 @@ PlasmoidItem {
         return idx && idx.row >= 0 ? String(tasks.data(idx, TaskManager.AbstractTasksModel.WinIdList) || "") : ""
     }
     function runPending() {
+        if (pendingWindowAction && (!targetWindow || activeWindow() !== targetWindow
+            || !taskOfWindow(targetWindow, targetPid))) {
+            dropPending("target window not confirmed")
+            return
+        }
         waitingFor = ""
         activationTimeout.stop()
         if (pending) { const fn = pending; pending = null; fn() }
@@ -181,6 +221,7 @@ PlasmoidItem {
     // Nothing is run, but a pinned popup still comes back: it must not seem to vanish.
     function dropPending(why) {
         console.warn("What's the Shortcut?: window action not run:", why)
+        runTimer.stop()
         waitingFor = ""
         activationTimeout.stop()
         pending = null
@@ -206,13 +247,13 @@ PlasmoidItem {
         id: runTimer
         interval: 250
         onTriggered: {
-            // No remembered window (test window just opened): run as before.
-            if (!root.pendingWindowAction || root.targetWindow === "") { root.runPending(); return }
-            if (root.activeWindow() === root.targetWindow) { root.runPending(); return }
-            const idx = root.taskOfWindow(root.targetWindow)
+            if (!root.pendingWindowAction) { root.runPending(); return }
+            if (!root.targetWindow) { root.dropPending("no target window"); return }
+            const idx = root.taskOfWindow(root.targetWindow, root.targetPid)
             // The window is gone: better do nothing than act on another one.
             if (!idx) { root.dropPending("the window is closed"); return }
             if (!root.isVisibleWindow(idx)) { root.dropPending("the window is minimized or on another desktop"); return }
+            if (root.activeWindow() === root.targetWindow) { root.runPending(); return }
             root.waitingFor = root.targetWindow
             activationTimeout.restart()
             tasks.requestActivate(idx)
@@ -232,9 +273,7 @@ PlasmoidItem {
             root.reopening = true  // keep the search text and the scroll position
             root.expanded = true
             root.reopening = false
-            // "Close Window", "Window to Desktop 2"…: the active window changed while the
-            // popup was hidden; show the new one's section, not the old one's.
-            if (root.lastWindow !== root.targetWindow) { root.scrollPending = true; root.loadApp() }
+            if (root.lastWindow !== root.targetWindow) root.scrollPending = true
         }
     }
 
@@ -257,6 +296,9 @@ PlasmoidItem {
         property int conflictCount: 0
         // Title of the active application's section, "" when it has no shortcut at all.
         property string appSection: ""
+        property var rows: []
+        property var matches: []
+        property bool dirty: true
 
         // A row's identity, to find the selected action again after a rebuild (the section
         // is part of it: an Essentials row repeats a row found further down).
@@ -266,18 +308,14 @@ PlasmoidItem {
             return e.kind + "|" + e.section + "|" + e.path + "|" + e.actionId
         }
 
-        // Rebuilt from both sources on every search change (~200 rows: under 1 ms, measured).
-        // fromSearch: the user typed, so select the first match. Otherwise (data reloaded)
-        // the selected action stays selected (found again by rowKey), so that Enter does not
-        // run another action that took its place.
-        // Order: the active application's section first (its desktop shortcuts, then its
-        // window's), then Essentials (only when nothing is searched), then KWin's themes,
-        // then the other components alphabetically.
-        function refilter(fromSearch) {
-            const selectedKey = rowKey(list.currentIndex)
-            const words = search.text.toLowerCase().split(/\s+/).filter(w => w)
-            // Typing this word lists only the conflicting shortcuts.
+        // Both sources are already sorted. Merge their sections once per data change,
+        // not once per keystroke. Keep Essentials separate so searches never duplicate hits.
+        function rebuild() {
             const conflictWord = i18nc("@info search keyword", "conflict").toLowerCase()
+            const displayKeys = e => (root.chinese ? e.keys.map(Chinese.keyText) : e.keys).join("\n")
+            const searchable = (e, section, app, keys, conflict) => (e.name + " " + section + " " + app
+                + " " + keys + (root.chinese ? " " + (e.originalName || "") + " " + e.keys.join(" ") : "")
+                + (conflict ? " " + conflictWord + " conflict" : "")).toLowerCase()
 
             // The active app's section: the one of its desktop shortcuts if it has some
             // (KGlobalAccel component "<appId>.desktop", e.g. "Launch Dolphin"), else a
@@ -290,9 +328,14 @@ PlasmoidItem {
 
             // Desktop keys, to spot app keys that never reach the app: the desktop
             // shortcut is caught first.
-            const globalByKey = {}
-            for (const e of shortcuts.entries)
-                for (const k of e.keys) (globalByKey[k] = globalByKey[k] || []).push(e.name)
+            const globalByKey = Object.create(null)
+            for (const e of shortcuts.entries) {
+                for (const k of e.keys) {
+                    const names = globalByKey[k] || (globalByKey[k] = [])
+                    if (names.length < 8) names.push(e.name)
+                    else if (names.length === 8) names.push("…")
+                }
+            }
 
             // Why a row cannot be run from the list ("" = it can). The key always works.
             const irreversible = i18n("Press its key to use it. It cannot be run from here: its effect cannot be undone.")
@@ -300,31 +343,35 @@ PlasmoidItem {
             const severalWindows = i18n("Several %1 windows are open: press the key in the window you want.", root.lastAppName)
             const unavailable = i18n("Not available right now in %1.", root.lastAppName)
 
-            const rows = []
+            const first = [], essentials = [], rest = []
             let count = shortcuts.conflictCount
             for (const e of shortcuts.entries) {
                 const inApp = !!own && e.component === appComponent
-                const row = { kind: "desktop", rank: inApp ? -2 : e.rank, order: 0,
+                const keysText = displayKeys(e)
+                const row = { kind: "desktop",
                               section: inApp ? appTitle : e.section, name: e.name,
-                              keys: e.keys, conflicts: e.conflicts.length,
-                              tip: e.conflicts.length ? i18n("Same key as: %1", e.conflicts.join(", ")) : "",
-                              hay: e.componentName, path: e.path, actionId: e.action,
+                               keysText,
+                               conflictTip: e.conflicts.length ? i18n("Same key as: %1", e.conflicts.join(", ")) : "",
+                               hay: searchable(e, e.section, e.componentName, keysText, e.conflicts.length),
+                               path: e.path, actionId: e.action,
                               component: e.component, service: "",
                               blockedTip: e.blocked ? irreversible : "",
                               pinnedBehaviour: e.pinnedBehaviour }
-                rows.push(row)
+                if (inApp) first.push(row)
+                else rest.push(row)
                 // Essentials: the same row again, at the top (a summary, hence a copy).
                 const order = Essentials.essentialIndex(e.component, e.action)
-                if (order >= 0 && words.length === 0)
-                    rows.push(Object.assign({}, row, { rank: -1, order: order, section: essentialsTitle }))
+                if (order >= 0)
+                    essentials[order] = Object.assign({}, row, { essential: true, section: essentialsTitle })
             }
             for (const e of appShortcuts.entries) {
                 const takenBy = [].concat(...e.keys.map(k => globalByKey[k] || []))
+                const keysText = displayKeys(e)
                 if (takenBy.length) count++
-                rows.push({ kind: "app", rank: -2, order: 0, section: appTitle, name: e.name,
-                            keys: e.keys, conflicts: takenBy.length,
-                            tip: takenBy.length ? i18n("Taken by the desktop shortcut: %1", takenBy.join(", ")) : "",
-                            hay: root.lastAppName, path: e.path, actionId: "",
+                first.push({ kind: "app", section: appTitle, name: e.name,
+                             keysText,
+                             conflictTip: takenBy.length ? i18n("Taken by the desktop shortcut: %1", takenBy.join(", ")) : "",
+                             hay: searchable(e, appTitle, root.lastAppName, keysText, takenBy.length), path: e.path, actionId: "",
                             component: "", service: e.service,
                             blockedTip: e.blocked ? onSelection
                                       : appShortcuts.ambiguous ? severalWindows
@@ -332,29 +379,26 @@ PlasmoidItem {
                             // Triggered over D-Bus in the app: the focus does not matter.
                             pinnedBehaviour: "none" })
             }
-            // In the app's section, its desktop shortcuts ("Launch Dolphin") come first, then
-            // the window's; Essentials keep their own order; the rest by name.
-            rows.sort((a, b) => a.rank - b.rank
-                                || a.section.localeCompare(b.section)
-                                || (a.kind === b.kind ? 0 : a.kind === "desktop" ? -1 : 1)
-                                || a.order - b.order
-                                || Sorting.naturalCompare(a.name, b.name))
-
-            shown.clear()
-            for (const r of rows) {
-                const hay = (r.name + " " + r.section + " " + r.hay + " " + r.keys.join(" ")
-                             + (r.conflicts ? " " + conflictWord : "")).toLowerCase()
-                if (!words.every(w => hay.includes(w))) continue
-                // Role "actionId", not "action": that name is a final property of the
-                // delegate's base type (QQuickAbstractButton) and cannot be shadowed.
-                shown.append({ kind: r.kind, section: r.section, name: r.name,
-                               keysText: r.keys.join("\n"), conflictTip: r.tip,
-                               blockedTip: r.blockedTip,
-                               path: r.path, actionId: r.actionId, component: r.component,
-                               service: r.service, pinnedBehaviour: r.pinnedBehaviour })
-            }
+            rows = first.concat(essentials.filter(e => e), rest)
             conflictCount = count
             appSection = appTitle
+            dirty = false
+            refilter(searchDelay.running)
+        }
+
+        function refilter(fromSearch) {
+            searchDelay.stop()
+            const selectedKey = fromSearch ? "" : rowKey(list.currentIndex)
+            const words = search.text.toLowerCase().split(/\s+/).filter(w => w)
+            const next = words.length ? rows.filter(r => !r.essential && words.every(w => r.hay.includes(w))) : rows
+            // Replacing the whole model makes ListView construct all visible delegates
+            // synchronously on selection. Update changed slots and resize only the tail.
+            const shared = Math.min(next.length, shown.count)
+            for (let i = 0; i < shared; ++i)
+                if (matches[i] !== next[i]) shown.set(i, next[i])
+            if (shared < shown.count) shown.remove(shared, shown.count - shared)
+            if (shared < next.length) shown.append(next.slice(shared))
+            matches = next
             let selected = -1
             if (!fromSearch && selectedKey !== "")
                 for (let i = 0; i < shown.count && selected < 0; ++i)
@@ -362,10 +406,23 @@ PlasmoidItem {
             list.currentIndex = selected >= 0 ? selected : shown.count > 0 ? 0 : -1
         }
 
+        Timer {
+            id: searchDelay
+            interval: 70
+            onTriggered: full.refilter(true)
+        }
+
+        function acceptSearch() {
+            if (searchDelay.running) refilter(true)
+            if (search.text.trim() !== "") run(0)
+        }
+
         // Once both sources have answered after opening: back to the top (the active app's
         // section is there), whatever moved while the rows arrived.
-        function scrollToTop() {
-            if (!root.scrollPending || shortcuts.loading || appShortcuts.loading) return
+        function sync() {
+            if (!root.viewActive || settle.running || appShortcuts.key !== root.windowKey) return
+            if (dirty) rebuild()
+            if (!root.scrollPending || root.busy) return
             root.scrollPending = false
             if (search.text === "" && shown.count > 0)
                 Qt.callLater(list.showIndex, 0)   // after the view has laid out the new rows
@@ -373,16 +430,17 @@ PlasmoidItem {
 
         Connections {
             target: shortcuts
-            function onEntriesChanged() { full.refilter(); full.scrollToTop() }
-            function onLoadingChanged() { full.scrollToTop() }
+            function onEntriesChanged() { full.dirty = true; Qt.callLater(full.sync) }
         }
         Connections {
             target: appShortcuts
-            function onEntriesChanged() { full.refilter(); full.scrollToTop() }
-            function onLoadingChanged() { full.scrollToTop() }
+            function onSnapshotChanged() { full.dirty = true; Qt.callLater(full.sync) }
+            function onKeyChanged() { full.dirty = true; Qt.callLater(full.sync) }
         }
         Connections {
             target: root
+            function onBusyChanged() { Qt.callLater(full.sync) }
+            function onViewActiveChanged() { if (root.viewActive) Qt.callLater(full.sync) }
             function onExpandedChanged() {
                 if (!root.expanded) return
                 if (!root.reopening) search.text = ""
@@ -391,13 +449,20 @@ PlasmoidItem {
         }
 
         function run(i) {
-            if (i < 0 || i >= shown.count) return
+            if (!root.allowExecution || !root.viewActive || root.busy || dirty || searchDelay.running
+                || appShortcuts.key !== root.windowKey || i < 0 || i >= shown.count) return
             const e = shown.get(i)
             if (e.blockedTip !== "") return       // the row's tooltip says why
             const kind = e.kind, path = e.path, actionId = e.actionId, service = e.service
-            root.runLater(() => kind === "app" ? appShortcuts.trigger(service, path)
-                                               : shortcuts.invoke(path, actionId),
-                          e.pinnedBehaviour)
+            if (kind === "app" && (appShortcuts.failed || !service || appShortcuts.ambiguous)) return
+            if (kind === "desktop" && shortcuts.error) return
+            if (e.pinnedBehaviour !== "none" && !root.windowKey) return
+            root.runLater(() => {
+                if (!root.allowExecution) return
+                if (kind === "app") {
+                    if (root.taskOfWindow(root.targetWindow, root.targetPid)) appShortcuts.trigger(service, path)
+                } else shortcuts.invoke(path, actionId)
+            }, e.pinnedBehaviour)
         }
 
         header: PlasmaExtras.PlasmoidHeading {
@@ -407,13 +472,16 @@ PlasmoidItem {
                     id: search
                     Layout.fillWidth: true
                     placeholderText: i18n("Search actions and keys…")
-                    onTextChanged: full.refilter(true)
+                    onTextChanged: searchDelay.restart()
                     // Enter runs the first result, the highlighted one (defaultIndex). Not
                     // currentIndex: hovering the list moves it, without a highlight while the
                     // focus is here. An empty search runs nothing.
-                    Keys.onDownPressed: list.focusList()
-                    Keys.onReturnPressed: if (text !== "") full.run(0)
-                    Keys.onEnterPressed: if (text !== "") full.run(0)
+                    Keys.onDownPressed: {
+                        if (searchDelay.running) full.refilter(true)
+                        list.focusList()
+                    }
+                    Keys.onReturnPressed: full.acceptSearch()
+                    Keys.onEnterPressed: full.acceptSearch()
                 }
                 // Click: show only the conflicting shortcuts (fills the search with the keyword).
                 PlasmaComponents.ToolButton {
@@ -431,12 +499,30 @@ PlasmoidItem {
                     opacity: 0.7
                 }
                 PlasmaComponents.ToolButton {
+                    enabled: root.viewActive && !root.busy
+                    icon.name: "view-refresh"
+                    text: i18n("Refresh shortcuts")
+                    display: PlasmaComponents.AbstractButton.IconOnly
+                    onClicked: root.load(true)
+                    PlasmaComponents.ToolTip.text: text
+                    PlasmaComponents.ToolTip.visible: hovered
+                }
+                PlasmaComponents.ToolButton {
+                    checkable: true
+                    checked: root.allowExecution
+                    icon.name: "media-playback-start"
+                    text: i18n("Allow running actions by click or Enter until closed")
+                    display: PlasmaComponents.AbstractButton.IconOnly
+                    onToggled: root.allowExecution = checked
+                    PlasmaComponents.ToolTip.text: text
+                    PlasmaComponents.ToolTip.visible: hovered
+                }
+                PlasmaComponents.ToolButton {
                     checkable: true
                     checked: root.pinned
                     icon.name: "window-pin"
                     display: PlasmaComponents.AbstractButton.IconOnly
-                    // Plasma's own button (calendar, clipboard…): same words, same translation.
-                    text: i18ndc("plasmashellprivateplugin", "@info:tooltip", "Keep Open")
+                    text: i18nc("@info:tooltip", "Keep Open")
                     onToggled: root.pinned = checked
                     Keys.onReturnPressed: animateClick()
                     Keys.onEnterPressed: animateClick()
@@ -464,6 +550,7 @@ PlasmoidItem {
                 // (pinned popup), the dialog must still be the one of the row's app.
                 property string service
                 property string configurePath
+                property string windowKey
                 PlasmaExtras.MenuItem {
                     icon: "configure-shortcuts"
                     text: i18n("Change Shortcut…")
@@ -472,7 +559,10 @@ PlasmoidItem {
                     onClicked: {
                         if (rowMenu.forApp) {
                             const service = rowMenu.service, path = rowMenu.configurePath
-                            root.runLater(() => appShortcuts.trigger(service, path))
+                            if (rowMenu.windowKey !== root.windowKey || !path) return
+                            root.runLater(() => {
+                                if (root.taskOfWindow(root.targetWindow, root.targetPid)) appShortcuts.trigger(service, path)
+                            })
                         } else {
                             root.changeDesktopShortcut(rowMenu.component)
                         }
@@ -480,15 +570,11 @@ PlasmoidItem {
                 }
             }
 
-            // The remembered application publishes no shortcut of its own (Firefox, GTK,
-            // Electron, or a KDE app that publishes none): say so, else the widget looks broken.
             Kirigami.InlineMessage {
                 Layout.fillWidth: true
-                Layout.margins: Kirigami.Units.smallSpacing
-                type: Kirigami.MessageType.Information
-                visible: root.lastPid > 0 && root.lastAppName !== "" && !appShortcuts.loading
-                         && appShortcuts.entries.length === 0 && search.text === ""
-                text: i18n("%1 does not share its own shortcuts: only the desktop shortcuts are listed.", root.lastAppName)
+                type: Kirigami.MessageType.Warning
+                visible: !root.busy && (appShortcuts.failed || shortcuts.error !== "")
+                text: i18n("Some shortcuts could not be read. Refresh to try again.")
             }
 
             ShortcutList {
@@ -496,20 +582,23 @@ PlasmoidItem {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 model: shown
-                loading: shortcuts.loading
+                loading: root.busy
                 activeSection: full.appSection
-                defaultIndex: search.activeFocus && search.text !== "" && shown.count > 0 ? 0 : -1
+                defaultIndex: root.allowExecution && search.activeFocus && search.text !== "" && shown.count > 0 ? 0 : -1
                 emptyIcon: shortcuts.error ? "dialog-error" : "search"
                 emptyText: shortcuts.error ? i18n("Could not read the shortcuts")
                                            : i18n("No matching shortcut")
                 emptyExplanation: shortcuts.error
                 onActivated: i => full.run(i)
                 onMenuRequested: (i, from, at) => {
+                    if (!root.viewActive || full.dirty || searchDelay.running || i < 0 || i >= shown.count) return
                     const e = shown.get(i)
                     rowMenu.forApp = e.kind === "app"
+                    rowMenu.windowKey = root.windowKey
                     rowMenu.component = e.component
                     rowMenu.service = appShortcuts.service
-                    rowMenu.configurePath = appShortcuts.configurePath
+                    rowMenu.configurePath = (appShortcuts.key === root.windowKey && !appShortcuts.ambiguous
+                                             && !appShortcuts.failed) ? appShortcuts.configurePath : ""
                     rowMenu.visualParent = from
                     list.menuIndex = i
                     rowMenu.open(at.x, at.y)

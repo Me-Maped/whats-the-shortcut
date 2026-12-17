@@ -1,39 +1,40 @@
 // SPDX-FileCopyrightText: 2026 Mirilindo
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Shortcuts of one running application, read over D-Bus (read-only, except trigger()).
-//
-// KXmlGui applications (Dolphin, Konsole, Kate…) publish each action of their main window
-// as an object /<app>/<window>/actions/<name>, interface org.qtproject.Qt.QAction:
-// properties text, shortcut, enabled, visible; method trigger().
-// Limits: main window actions only (not KParts, e.g. Konsole's terminal), primary key only,
-// nothing for GTK/Firefox/Electron apps.
+// KXmlGui exports /<app>/<window>/actions/<name> as org.qtproject.Qt.QAction.
+// Keep a bounded, in-memory snapshot per window, including successful empty results.
 import QtQuick
 import org.kde.kquickcontrols as KQC
 import org.kde.plasma.workspace.dbus as DBus
 import "safety.js" as Safety
 import "sorting.js" as Sorting
+import "chinese.js" as Chinese
 
 Item {
     id: source
     visible: false
 
-    // [{ service, path, name, keys: ["Ctrl+T", …], enabled, blocked }], only visible actions
-    // with keys, sorted by name. enabled: false = greyed in the app right now (e.g. Delete
-    // with nothing selected); blocked = safety.js APP_BLOCKED.
-    property var entries: []
-    // Several windows of the app share one process (two Kate or Dolphin windows), each with
-    // its own actions, and the right one could not be told apart: running an action could
-    // hit the other window, so main.qml shows the rows without running them.
-    property bool ambiguous: false
-    property bool loading: false
-    // D-Bus name of the application, "" when it publishes nothing (GTK app, Firefox…).
-    property string service: ""
-    // Object path of the app's own "Configure Keyboard Shortcuts…" action, "" if none.
-    property string configurePath: ""
+    property var cache: new Map()
+    property bool chinese: false
+    property string key: ""
+    property var snapshot: null
+    readonly property var entries: snapshot ? snapshot.entries : []
+    readonly property string service: snapshot ? snapshot.service : ""
+    readonly property string configurePath: snapshot ? snapshot.configurePath : ""
+    readonly property bool ambiguous: snapshot ? snapshot.ambiguous : false
+    readonly property bool loading: query.running
+    property alias transport: query.send
+    property bool failed: false
+    property bool incomplete: false
+    property string windowTitle: ""
 
-    // Each load() bumps this; answers of an older load are dropped (popup reopened quickly).
-    property int generation: 0
+    QueryQueue {
+        id: query
+        onFailed: reason => {
+            console.warn("whatstheshortcut:", reason)
+            source.failed = true
+        }
+    }
 
     KQC.KeySequenceItem { id: keyConv; visible: false }
     function keyText(code) {
@@ -41,164 +42,176 @@ Item {
         return String(keyConv.keySequence)
     }
 
-    // Same unwrapping as GlobalShortcuts.qml: list-like objects are not real JS arrays.
-    // It does NOT go into dictionaries (GetAll's answer): unwrap the fields one by one.
-    function unwrap(v) {
-        if (v === null || typeof v !== "object") return v
-        if (typeof v.length === "number") return Array.from(v, unwrap)
-        if (v.value !== undefined) return unwrap(v.value)
-        return v
+    function cancel() { query.stop() }
+
+    function prune(liveKeys) {
+        for (const k of cache.keys()) if (!liveKeys.has(k)) cache.delete(k)
     }
 
-    // An exception in `done` would be swallowed by asyncCall and leave `loading` true:
-    // give up this load instead (the desktop shortcuts stay).
-    function call(service, path, iface, member, args, done) {
-        const msg = { service: service, path: path, iface: iface, member: member }
-        if (args) msg.arguments = args
-        const safeDone = value => {
-            try { done(value) } catch (e) {
-                console.warn("whatstheshortcut:", service, path, member, e)
-                source.generation++
-                source.loading = false
-            }
+    function publish(service = "", entries = [], configurePath = "", ambiguous = false) {
+        const result = { service, entries, configurePath, ambiguous }
+        // A disappearing object must not hide the rest of the list, or turn a
+        // partial response into a permanent cache hit. Preserve the last good snapshot.
+        if (incomplete) {
+            if (!snapshot) snapshot = result
+            failed = true
+            query.stop()
+            return
         }
-        DBus.SessionBus.asyncCall(msg,
-            reply => safeDone(source.unwrap(reply.value)),
-            reply => {
-                console.warn("whatstheshortcut:", service, path, member,
-                             reply.error ? reply.error.message : "D-Bus error")
-                safeDone(null)
-            })
+        cache.delete(key)
+        if (cache.size >= 8) cache.delete(cache.keys().next().value)
+        cache.set(key, result)
+        snapshot = result
+        query.stop()
     }
 
-    // "&Configure Dolphin…" -> "Configure Dolphin…" ("&&" is a literal "&").
-    function stripMnemonic(text) {
-        return text.replace(/&&/g, "\u0000").replace(/&/g, "").replace(/\u0000/g, "&")
+    function call(service, path, iface, member, args, done) {
+        const msg = { service, path, iface, member }
+        if (args) msg.arguments = args
+        query.enqueue(msg, done)
     }
 
-    // Finds the D-Bus name owned by `pid`, then reads the actions of its window titled
-    // `windowTitle` (the task's title, e.g. "notes.txt — Kate").
-    property string windowTitle: ""
-    function load(pid, windowTitle) {
-        generation++
-        source.windowTitle = windowTitle || ""
-        ambiguous = false
-        // `loading` goes true BEFORE the entries are emptied: whoever reacts to the empty
-        // list must already know that the real one is on its way (else main.qml scrolled
-        // to the app's section before its shortcuts had arrived).
-        loading = !!pid
-        entries = []
-        service = ""
-        configurePath = ""
-        if (!pid) return
-        const gen = generation
-        call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames", null, names => {
-            if (gen !== source.generation) return
-            // KDE apps register "org.kde.<app>-<pid>": try that first, it needs no extra call.
-            const direct = (names || []).find(n => n.startsWith("org.kde.") && n.endsWith("-" + pid))
-            if (direct) { source.readService(String(direct), gen); return }
-            // Otherwise (e.g. "org.kde.kwalletmanager", no pid), ask each org.kde.* name its pid.
-            const candidates = (names || []).filter(n => n.startsWith("org.kde."))
-            let pending = candidates.length, found = false
-            if (pending === 0) { source.loading = false; return }
-            for (const n of candidates)
-                call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                     "GetConnectionUnixProcessID", [new DBus.string(n)], owner => {
-                    if (gen !== source.generation) return
-                    if (!found && Number(owner) === Number(pid)) { found = true; source.readService(String(n), gen) }
-                    if (--pending === 0 && !found) source.loading = false
+    function bus(member, name, done) {
+        call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+             member, name ? [new DBus.string(name)] : null, done)
+    }
+
+    function load(windowKey, pid, title, force) {
+        cancel()
+        if (windowKey !== key || force || !snapshot) failed = false
+        key = windowKey
+        const cached = cache.get(key) || null
+        if (snapshot !== cached) snapshot = cached
+        if (!key || !pid) return
+        if (snapshot && !force) {
+            cache.delete(key)
+            cache.set(key, snapshot)
+            return
+        }
+        windowTitle = title
+        incomplete = false
+        query.start()
+        bus("ListNames", "", names => {
+            if (!Array.isArray(names)) { query.fail("ListNames failed"); return }
+            const candidates = names.filter(n => n.startsWith("org.kde."))
+            const direct = candidates.find(n => n.endsWith("-" + pid))
+            if (direct) { source.readOwner(direct, pid); return }
+            if (!candidates.length) { source.publish(); return }
+            let pending = candidates.length, found = false, next = 0
+            const probe = () => {
+                if (found || next >= candidates.length || !query.running) return
+                const n = candidates[next++]
+                source.bus("GetConnectionUnixProcessID", n, owner => {
+                    if (found) return
+                    if (Number(owner) === pid) {
+                        found = true
+                        source.incomplete = false
+                        source.readOwner(n, pid)
+                        return
+                    }
+                    if (!owner) source.incomplete = true
+                    if (--pending === 0) source.publish()
+                    else probe()
                 })
+            }
+            for (let i = 0; i < query.concurrency; ++i) probe()
         })
     }
 
-    function readService(service, gen) {
-        // Walk the object tree; every ".../actions" node lists one window's actions.
-        const windows = {}         // window path ("/kate/MainWindow_1") -> {action name: path}
+    // Cache a unique connection, not a well-known name a different process could acquire.
+    function readOwner(name, pid) {
+        bus("GetNameOwner", name, owner => {
+            if (!owner) { query.fail("Application disconnected"); return }
+            source.bus("GetConnectionUnixProcessID", String(owner), actual => {
+                if (Number(actual) !== pid) { query.fail("Application changed"); return }
+                source.readService(String(owner))
+            })
+        })
+    }
+
+    function readService(service) {
+        const windows = Object.create(null)
         let walking = 0
         const walk = (path, depth) => {
             walking++
             call(service, path, "org.freedesktop.DBus.Introspectable", "Introspect", null, xml => {
-                if (gen !== source.generation) return
-                const kids = []
-                const re = /<node name="([^"]+)"/g
-                let m
-                while ((m = re.exec(xml || "")) !== null) if (!kids.includes(m[1])) kids.push(m[1]) // duplicates seen
-                if (path.endsWith("/actions")) {
-                    const byName = windows[path.slice(0, -"/actions".length)] = {}
-                    for (const k of kids) byName[k] = path + "/" + k
-                } else if (depth < 4) {
-                    for (const k of kids) walk((path === "/" ? "" : path) + "/" + k, depth + 1)
+                if (!xml) {
+                    source.incomplete = true
+                    if (--walking === 0) source.pickWindow(service, windows)
+                    return
                 }
-                if (--walking === 0) source.pickWindow(service, windows, gen)
+                if (xml.length > 1048576) { query.fail("Invalid introspection reply"); return }
+                const kids = new Set()
+                const re = /<node name="([a-zA-Z0-9_]+)"/g
+                let m
+                while ((m = re.exec(xml)) !== null) {
+                    kids.add(m[1])
+                    if (kids.size > query.budget) { query.fail("Too many children"); return }
+                }
+                if (path.endsWith("/actions")) {
+                    windows[path.slice(0, -"/actions".length)] = kids
+                } else if (depth < 4) {
+                    for (const k of kids) {
+                        if (!query.running) return
+                        walk((path === "/" ? "" : path) + "/" + k, depth + 1)
+                    }
+                }
+                if (--walking === 0) source.pickWindow(service, windows)
             })
         }
         walk("/", 0)
     }
 
-    // One window: it. Several: the one whose title starts the task's title (KMainWindow
-    // gives "notes.txt [*]", the task "notes.txt — Kate"; "[*]" = modified marker). No
-    // single match (two windows on the same folder…): read the first one, but `ambiguous`.
-    function pickWindow(service, windows, gen) {
+    function pickWindow(service, windows) {
         const paths = Object.keys(windows).sort()
-        if (paths.length === 0) { loading = false; return }
-        if (paths.length === 1) { readActions(service, windows[paths[0]], gen); return }
-        const titles = {}
-        let pending = paths.length
-        for (const w of paths)
+        if (!paths.length) { publish(); return }
+        if (paths.length === 1) { readActions(service, paths[0], windows[paths[0]], false); return }
+        const matches = []
+        let pending = paths.length, missing = false
+        for (const w of paths) {
+            if (!query.running) return
             call(service, w, "org.freedesktop.DBus.Properties", "Get",
                  [new DBus.string("org.qtproject.Qt.QWidget"), new DBus.string("windowTitle")], t => {
-                if (gen !== source.generation) return
-                titles[w] = String(source.unwrap(t) || "").replace("[*]", "").trim()
+                const title = String(t || "").replace("[*]", "").trim()
+                if (!title) missing = true
+                else if (source.windowTitle === title || source.windowTitle.startsWith(title + " — ")) matches.push(w)
                 if (--pending > 0) return
-                const matches = paths.filter(p => titles[p] !== "" && source.windowTitle.startsWith(titles[p]))
-                source.ambiguous = matches.length !== 1
-                source.readActions(service, windows[matches.length === 1 ? matches[0] : paths[0]], gen)
+                const chosen = matches.length === 1 ? matches[0] : paths[0]
+                source.readActions(service, chosen, windows[chosen], missing || matches.length !== 1)
             })
+        }
     }
 
-    function readActions(service, byName, gen) {
-        const names = Object.keys(byName)
-        if (names.length === 0) { loading = false; return }
+    function readActions(service, windowPath, names, ambiguous) {
+        if (!names.size) { publish(); return }
         const all = []
-        let pending = names.length
+        let pending = names.size
         let configure = ""
         for (const n of names) {
-            const path = byName[n]
+            if (!query.running) return
+            const path = windowPath + "/actions/" + n
             if (n === "options_configure_keybinding") configure = path
             call(service, path, "org.freedesktop.DBus.Properties", "GetAll",
                  [new DBus.string("org.qtproject.Qt.QAction")], props => {
-                if (gen !== source.generation) return
-                try {
-                    if (props) {
-                        // shortcut: [[chord1, …, chord4]], zeros = unused chords. The chords
-                        // are the steps of ONE sequence (Kate: "Ctrl+K, Ctrl+C"), not
-                        // alternatives: QAction.shortcut is the primary shortcut only.
-                        const chords = [].concat(...(source.unwrap(props.shortcut) || [])).filter(c => c)
-                        const text = source.stripMnemonic(String(source.unwrap(props.text) || ""))
-                        // Hidden actions cannot be used by their key either (Qt): leave out.
-                        const visible = source.unwrap(props.visible) !== false
-                        if (chords.length && text && visible)
-                            all.push({ service: service, path: path, name: text,
-                                       keys: [chords.map(source.keyText).join(", ")],
-                                       enabled: source.unwrap(props.enabled) !== false,
-                                       blocked: Safety.isAppBlocked(n) })
-                    }
-                } catch (e) {
-                    console.warn("whatstheshortcut:", path, e)
-                }
+                if (!props) { source.incomplete = true; props = {} }
+                // The primary shortcut contains up to four successive chords, not alternatives.
+                const chords = [].concat(...(query.unwrap(props.shortcut) || [])).filter(c => c).slice(0, 4)
+                const text = String(query.unwrap(props.text) || "").replace(/&&/g, "\u0000")
+                             .replace(/&/g, "").replace(/\u0000/g, "&")
+                if (chords.length && text && query.unwrap(props.visible) !== false)
+                    all.push({ service, path, originalName: text, name: source.chinese ? Chinese.appName(text) : text,
+                               keys: [chords.map(source.keyText).join(", ")],
+                               enabled: query.unwrap(props.enabled) !== false, blocked: Safety.isAppBlocked(n) })
                 if (--pending === 0) {
                     all.sort((a, b) => Sorting.naturalCompare(a.name, b.name))
-                    source.service = service
-                    source.configurePath = configure
-                    source.entries = all
-                    source.loading = false
+                    source.publish(service, all, configure, ambiguous)
                 }
             })
         }
     }
 
-    // Runs the action in the application, as if chosen from its menu.
     function trigger(service, path) {
-        call(service, path, "org.qtproject.Qt.QAction", "trigger", null, () => {})
+        DBus.SessionBus.asyncCall({ service, path, iface: "org.qtproject.Qt.QAction", member: "trigger" },
+            () => {}, () => console.warn("Application action failed:", path))
     }
 }

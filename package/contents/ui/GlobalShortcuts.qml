@@ -14,6 +14,7 @@ import org.kde.plasma.workspace.dbus as DBus
 import "kwingroups.js" as KWinGroups
 import "safety.js" as Safety
 import "sorting.js" as Sorting
+import "chinese.js" as Chinese
 
 Item {
     id: source
@@ -25,14 +26,27 @@ Item {
     // NOT "/component/" + the component's unique name (dots become "_": org.kde.dolphin.desktop
     // -> org_kde_dolphin_desktop).
     property var entries: []
+    property bool chinese: false
 
     // Titles of KWin's themes (keys: KWinGroups.ORDER), given translated by main.qml.
     // A missing title falls back to the theme key, so this item also works on its own.
     property var kwinTitles: ({})
     // Label of an app's "_launch" action, given translated by main.qml ("Launch %1").
     property var launchLabel: app => app
-    property bool loading: false
+    readonly property bool loading: query.running
+    property alias transport: query.send
+    property bool cached: false
     property string error: ""
+
+    QueryQueue {
+        id: query
+        concurrency: 4
+        budget: 512
+        onFailed: reason => {
+            console.warn("whatstheshortcut:", reason)
+            source.error = i18n("The KGlobalAccel service did not answer.")
+        }
+    }
 
     // Qt key int -> readable text. Shortcut.nativeText returns "" for an int; this item does not.
     KQC.KeySequenceItem { id: keyConv; visible: false }
@@ -41,116 +55,57 @@ Item {
         return String(keyConv.keySequence)
     }
 
-    // D-Bus values come back wrapped ({value: …}); arrays and structs as list-like objects
-    // that are NOT real JS arrays (Array.isArray() is false), hence the `length` test.
-    function unwrap(v) {
-        if (v === null || typeof v !== "object") return v
-        if (typeof v.length === "number") return Array.from(v, unwrap)
-        if (v.value !== undefined) return unwrap(v.value)
-        return v
-    }
+    function cancel() { query.stop() }
 
-    // A failed call gives done(null) and a warning in the journal. It does NOT set `error`:
-    // only the failure of the whole list does (reload), else one broken component or one
-    // failed invoke() would show "Could not read the shortcuts" over a list that is fine.
-    // An exception in `done` is caught here: asyncCall swallows it (plasma-workspace
-    // dbusconnection.cpp), which would leave `loading` true forever.
-    function call(path, iface, member, args, done) {
-        const msg = { service: "org.kde.kglobalaccel", path: path, iface: iface, member: member }
-        if (args) msg.arguments = args
-        const safeDone = value => {
-            try { done(value) } catch (e) { source.fail(String(e)) }
-        }
-        DBus.SessionBus.asyncCall(msg,
-            reply => safeDone(source.unwrap(reply.value)),
-            reply => {
-                console.warn("whatstheshortcut:", path, member,
-                             reply.error ? reply.error.message : "D-Bus error")
-                safeDone(null)
-            })
-    }
-
-    // The list could not be read: show why, and stop loading (else the next reload() is
-    // ignored, see its first line).
-    function fail(message) {
-        console.warn("whatstheshortcut:", message)
-        error = message
-        entries = []
-        loading = false
-    }
-
-    function reload() {
-        if (loading) return
-        loading = true
+    function load(force) {
+        if (loading || (cached && !force)) return
         error = ""
-        try {
-            readAll()
-        } catch (e) {
-            fail(String(e))         // e.g. an API missing from an older Plasma
-        }
-    }
-
-    function readAll() {
-        call("/kglobalaccel", "org.kde.KGlobalAccel", "allComponents", null, paths => {
-            if (paths === null) { fail(i18n("The KGlobalAccel service did not answer.")); return }
-            if (paths.length === 0) { entries = []; loading = false; return }
+        query.start()
+        query.enqueue({ service: "org.kde.kglobalaccel", path: "/kglobalaccel",
+                        iface: "org.kde.KGlobalAccel", member: "allComponents" }, paths => {
+            if (!Array.isArray(paths)) { query.fail("allComponents failed"); return }
+            if (paths.length === 0) { publish([]); return }
             const all = []
-            let pending = paths.length
+            let pending = paths.length, incomplete = false
             for (const p of paths) {
-                call(String(p), "org.kde.kglobalaccel.Component", "allShortcutInfos", null, infos => {
-                    // One broken component must not leave the list loading forever.
-                    try {
-                        for (const i of (infos || [])) {
-                            const keys = (i[6] || []).filter(k => k).map(keyText).filter(t => t)
-                            if (keys.length === 0) continue
-                            const action = String(i[0])
-                            const componentName = String(i[3] || i[2])
-                            // KWin's ~170 actions come as one flat list: split it into themes,
-                            // shown first (rank = theme order). Other components: rank 100.
-                            let section = componentName, rank = 100, group = ""
-                            if (String(i[2]) === "kwin") {
-                                group = KWinGroups.groupOf(action)
-                                section = source.kwinTitles[group] || group
-                                rank = KWinGroups.ORDER.indexOf(group)
-                            }
-                            // "_launch" (start the app, from X-KDE-Shortcuts in its .desktop
-                            // file) is named after the app itself: "KCalc [Calculator]" reads
-                            // as if "Calculator" were the action. Say what it does instead,
-                            // only when the name IS the app's name (Spectacle already calls
-                            // it "Launch Spectacle": no "Launch Launch Spectacle").
-                            let name = String(i[1] || i[0])
-                            if (action === "_launch" && name === componentName)
-                                name = source.launchLabel(name)
-                            all.push({
-                                path: String(p),
-                                component: String(i[2]),
-                                componentName: componentName,
-                                section: section,
-                                rank: rank,
-                                action: action,
-                                name: name,
-                                keys: keys,
-                                conflicts: [],
-                                // See safety.js: no click-to-run; what to do when pinned.
-                                blocked: Safety.isBlocked(String(i[2]), action),
-                                pinnedBehaviour: Safety.pinnedBehaviour(String(i[2]), action, group)
-                            })
-                        }
-                    } catch (e) {
-                        console.warn("whatstheshortcut:", p, e)
+                if (!query.running) break
+                query.enqueue({ service: "org.kde.kglobalaccel", path: String(p),
+                                iface: "org.kde.kglobalaccel.Component", member: "allShortcutInfos" }, infos => {
+                    if (!Array.isArray(infos)) { incomplete = true; infos = [] }
+                    for (const i of infos) {
+                        if (all.length >= 4096) { query.fail("Too many shortcuts"); return }
+                        const keys = (i[6] || []).filter(k => k).map(keyText).filter(t => t)
+                        if (!keys.length) continue
+                        const action = String(i[0]), component = String(i[2])
+                        const componentName = String(i[3] || i[2])
+                        const group = component === "kwin" ? KWinGroups.groupOf(action) : ""
+                        const originalName = String(i[1] || i[0])
+                        let name = source.chinese ? Chinese.desktopName(component, action, originalName) : originalName
+                        if (action === "_launch" && name === componentName) name = source.launchLabel(name)
+                        all.push({ path: String(p), component, componentName,
+                                   section: group ? source.kwinTitles[group] || group : componentName,
+                                   rank: group ? KWinGroups.ORDER.indexOf(group) : 100,
+                                   action, name, originalName, keys, conflicts: [],
+                                   blocked: Safety.isBlocked(component, action),
+                                   pinnedBehaviour: Safety.pinnedBehaviour(component, action, group) })
                     }
                     if (--pending === 0) {
-                        // Natural order: "Switch to Desktop 10" after "… 9" (sorting.js).
-                        all.sort((a, b) => a.rank - b.rank
-                                           || a.section.localeCompare(b.section)
-                                           || Sorting.naturalCompare(a.name, b.name))
-                        source.markConflicts(all)
-                        source.entries = all
-                        source.loading = false
+                        if (!incomplete || !source.cached) source.publish(all, incomplete)
+                        else query.fail("Incomplete desktop shortcuts")
                     }
                 })
             }
         })
+    }
+
+    function publish(all, incomplete = false) {
+        all.sort((a, b) => a.rank - b.rank || a.section.localeCompare(b.section)
+                           || Sorting.naturalCompare(a.name, b.name))
+        markConflicts(all)
+        cached = !incomplete
+        entries = all
+        if (incomplete) query.fail("Incomplete desktop shortcuts")
+        else query.stop()
     }
 
     // Fills each entry's `conflicts` with the other actions bound to one of its keys,
@@ -158,7 +113,7 @@ Item {
     // (main.qml adds one per application action whose key a desktop shortcut takes).
     property int conflictCount: 0
     function markConflicts(list) {
-        const byKey = {}
+        const byKey = Object.create(null)
         for (const e of list)
             for (const k of e.keys) (byKey[k] = byKey[k] || []).push(e)
         let count = 0
@@ -166,19 +121,32 @@ Item {
             const users = byKey[k]
             if (users.length < 2) continue
             count++
-            for (const e of users)
-                for (const o of users)
-                    if (o !== e) {
-                        const label = o.name + " (" + o.componentName + ")"
-                        if (!e.conflicts.includes(label)) e.conflicts.push(label)
+            // Bound both the work and the size of the tooltip for a crowded key.
+            const labels = new Map()
+            for (const o of users) {
+                const label = o.name + " (" + o.componentName + ")"
+                labels.set(label, (labels.get(label) || 0) + 1)
+                if (labels.size > 9) break
+            }
+            for (const e of users) {
+                const own = e.name + " (" + e.componentName + ")"
+                for (const label of labels.keys()) {
+                    if ((label === own && labels.get(label) === 1) || e.conflicts.includes(label)) continue
+                    if (e.conflicts.length >= 8) {
+                        if (e.conflicts.length === 8) e.conflicts.push("…")
+                        break
                     }
+                    e.conflicts.push(label)
+                }
+            }
         }
         conflictCount = count
     }
 
     // Runs the action, as if its shortcut had been pressed.
     function invoke(path, action) {
-        call(path, "org.kde.kglobalaccel.Component", "invokeShortcut",
-             [new DBus.string(action)], () => {})
+        DBus.SessionBus.asyncCall({ service: "org.kde.kglobalaccel", path: path,
+            iface: "org.kde.kglobalaccel.Component", member: "invokeShortcut",
+            arguments: [new DBus.string(action)] }, () => {}, () => console.warn("Shortcut failed:", action))
     }
 }

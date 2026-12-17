@@ -46,6 +46,21 @@ ColumnLayout {
         list.positionViewAtIndex(i, ListView.Beginning)
     }
 
+    // A single numeric Repeater keeps keycaps alive when a row's keys change.
+    // Separators are distinct from literal slash, comma and plus keys.
+    function keyParts(text) {
+        const parts = []
+        for (const alternative of text.split("\n")) {
+            if (parts.length) parts.push({ text: "/", separator: true })
+            const steps = alternative.split(", ")
+            for (let i = 0; i < steps.length; ++i) {
+                if (i) parts.push({ text: ",", separator: true })
+                for (const key of steps[i].split(/\+(?!$)/)) parts.push({ text: key, separator: false })
+            }
+        }
+        return parts
+    }
+
     spacing: Kirigami.Units.smallSpacing
 
     PlasmaComponents.ScrollView {
@@ -58,6 +73,7 @@ ColumnLayout {
         ListView {
             id: list
             clip: true
+            reuseItems: true
             keyNavigationWraps: false
             flickableDirection: Flickable.VerticalFlick
             highlightMoveDuration: 0
@@ -106,6 +122,7 @@ ColumnLayout {
                 required property int index
                 required property string name
                 required property string keysText
+                readonly property var parts: column.keyParts(keysText)
                 required property string conflictTip
                 required property string blockedTip     // "" = can be run from the list
                 width: ListView.view.width - ListView.view.leftMargin - ListView.view.rightMargin
@@ -127,6 +144,11 @@ ColumnLayout {
                 readonly property string tip: [nameLabel.truncated ? row.name : "", row.blockedTip, row.conflictTip]
                                               .filter(s => s).join("\n\n")
                 property bool clickedLocked: false
+                onNameChanged: clickedLocked = false
+                ListView.onPooled: {
+                    lockedTipTimer.stop()
+                    clickedLocked = false
+                }
                 PlasmaComponents.ToolTip.text: row.tip
                 PlasmaComponents.ToolTip.delay: clickedLocked ? 0 : Kirigami.Units.toolTipDelay
                 PlasmaComponents.ToolTip.visible: row.tip !== "" && (row.hovered || row.keyboardCurrent || row.clickedLocked)
@@ -167,44 +189,15 @@ ColumnLayout {
                         implicitWidth: Kirigami.Units.iconSizes.small
                         implicitHeight: Kirigami.Units.iconSizes.small
                     }
-                    // One group per alternative shortcut, separated by a slash.
-                    Repeater {
-                        model: row.keysText.split("\n")
-                        delegate: RowLayout {
-                            id: alternative
-                            required property string modelData
-                            required property int index
-                            spacing: Kirigami.Units.smallSpacing
-                            PlasmaComponents.Label {
-                                visible: alternative.index > 0
-                                text: "/"
-                                font: Kirigami.Theme.smallFont
-                                opacity: 0.5
-                            }
-                            // A sequence "Ctrl+K, Ctrl+C" = steps separated by ", "
-                            // ("Ctrl+Alt+," is one step: no space after its comma).
-                            Repeater {
-                                model: alternative.modelData.split(", ")
-                                delegate: RowLayout {
-                                    id: step
-                                    required property string modelData
-                                    required property int index
-                                    spacing: Kirigami.Units.smallSpacing
-                                    PlasmaComponents.Label {
-                                        visible: step.index > 0
-                                        text: ","
-                                        font: Kirigami.Theme.smallFont
-                                        opacity: 0.5
-                                    }
-                                    Repeater {
-                                        // "Meta+Ctrl+Left" -> Meta, Ctrl, Left; "Ctrl++" -> Ctrl, +.
-                                        model: step.modelData.split(/\+(?!$)/)
-                                        delegate: KeyCap {
-                                            required property string modelData
-                                            text: modelData
-                                        }
-                                    }
-                                }
+                    RowLayout {
+                        spacing: Kirigami.Units.smallSpacing
+                        Repeater {
+                            model: row.parts.length
+                            delegate: KeyCap {
+                                required property int index
+                                readonly property var part: row.parts[index]
+                                text: part ? part.text : ""
+                                separator: part ? part.separator : false
                             }
                         }
                     }

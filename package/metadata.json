@@ -6,16 +6,18 @@
                 "Name": "Mirilindo"
             }
         ],
-        "BugReportUrl": "https://github.com/Mirilindo/whats-the-shortcut/issues",
+        "BugReportUrl": "https://github.com/Me-Maped/whats-the-shortcut/issues",
         "Category": "Utilities",
         "Description": "Shows the keyboard shortcuts of the desktop and of the active application",
         "Description[fr]": "Affiche les raccourcis clavier du bureau et de l'application active",
+        "Description[zh_CN]": "查询、搜索和配置桌面及当前应用的快捷键",
         "Icon": "input-keyboard",
         "Id": "io.github.mirilindo.whatstheshortcut",
         "License": "GPL-3.0-or-later",
         "Name": "What's the Shortcut?",
+        "Name[zh_CN]": "快捷键速查",
         "Version": "0.1",
-        "Website": "https://github.com/Mirilindo/whats-the-shortcut"
+        "Website": "https://github.com/Me-Maped/whats-the-shortcut"
     },
     "X-Plasma-API-Minimum-Version": "6.4"
 }

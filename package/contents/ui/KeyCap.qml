@@ -8,12 +8,14 @@ import org.kde.kirigami as Kirigami
 
 Rectangle {
     property alias text: label.text
+    property bool separator: false
 
-    implicitWidth: Math.max(label.implicitWidth + Kirigami.Units.smallSpacing * 3, implicitHeight)
+    implicitWidth: separator ? label.implicitWidth : Math.max(label.implicitWidth + Kirigami.Units.smallSpacing * 3, implicitHeight)
     implicitHeight: label.implicitHeight + Kirigami.Units.smallSpacing
     radius: Kirigami.Units.cornerRadius
-    color: Qt.alpha(Kirigami.Theme.textColor, 0.10)
-    border.width: 1
+    color: separator ? "transparent" : Qt.alpha(Kirigami.Theme.textColor, 0.10)
+    opacity: separator ? 0.5 : 1
+    border.width: separator ? 0 : 1
     // 40 %: at 25 % the outline was barely visible in a light theme (1.66:1, review 3).
     border.color: Qt.alpha(Kirigami.Theme.textColor, 0.40)
 
