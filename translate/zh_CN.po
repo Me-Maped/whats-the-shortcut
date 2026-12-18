@@ -4,7 +4,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: What's the Shortcut? 0.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-17 15:48+0800\n"
+"POT-Creation-Date: 2026-12-18 13:49+0800\n"
 "PO-Revision-Date: 2026-12-17 14:55+0800\n"
 "Last-Translator: What's the Shortcut? contributors\n"
 "Language-Team: Simplified Chinese\n"
@@ -13,6 +13,10 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
+
+#: package/contents/config/config.qml:9
+msgid "Cheat Sheets"
+msgstr "速查表"
 
 #: package/contents/ui/GlobalShortcuts.qml:47
 msgid "The KGlobalAccel service did not answer."
@@ -28,124 +32,153 @@ msgctxt "@info:accessible between two alternative shortcuts"
 msgid "or"
 msgstr "或"
 
-#: package/contents/ui/main.qml:38
+#: package/contents/ui/config/ConfigCheatsheets.qml:65
+msgid "Invalid configuration: %1"
+msgstr "配置无效：%1"
+
+#: package/contents/ui/config/ConfigCheatsheets.qml:73
+msgid ""
+"JSON groups: each needs \"app\", \"group\" and \"entries\"; each entry needs "
+"\"name\" and \"keys\". Keys use + between modifiers and \", \" between "
+"successive keys. Leave empty or restore the built-in sheets to use the "
+"default micro and nvim lists. Changes are saved with the widget settings."
+msgstr ""
+"JSON 分组：每组需要 \"app\"、\"group\" 和 \"entries\"；每条需要 \"name\" 和 "
+"\"keys\"。组合键用 + 连接修饰键，连续按键用 \", \" 分隔。留空或恢复内置速查表将"
+"使用默认的 micro 和 nvim 列表。更改随小部件设置一起保存。"
+
+#: package/contents/ui/config/ConfigCheatsheets.qml:77
+msgid "Restore Built-in Cheat Sheets"
+msgstr "恢复内置速查表"
+
+#: package/contents/ui/main.qml:42
 msgid "Switch Between Windows"
 msgstr "切换窗口"
 
-#: package/contents/ui/main.qml:39
+#: package/contents/ui/main.qml:43
 msgid "Virtual Desktops and Screens"
 msgstr "虚拟桌面和屏幕"
 
-#: package/contents/ui/main.qml:40
+#: package/contents/ui/main.qml:44
 msgid "Windows"
 msgstr "窗口操作"
 
-#: package/contents/ui/main.qml:41
+#: package/contents/ui/main.qml:45
 msgid "Tiling"
 msgstr "窗口平铺"
 
-#: package/contents/ui/main.qml:42
+#: package/contents/ui/main.qml:46
 msgid "Move Window to Desktop or Screen"
 msgstr "移动窗口到其他桌面或屏幕"
 
-#: package/contents/ui/main.qml:43
+#: package/contents/ui/main.qml:47
 msgid "Overview and Effects"
 msgstr "概览和特效"
 
-#: package/contents/ui/main.qml:44
+#: package/contents/ui/main.qml:48
 msgid "Zoom and Pointer"
 msgstr "缩放和鼠标指针"
 
-#: package/contents/ui/main.qml:45
+#: package/contents/ui/main.qml:49
 msgid "Window Manager: Other"
 msgstr "窗口管理器：其他"
 
-#: package/contents/ui/main.qml:47
+#: package/contents/ui/main.qml:51
 msgctxt "@item global shortcut that starts an app"
 msgid "Launch %1"
 msgstr "启动 %1"
 
-#: package/contents/ui/main.qml:314 package/contents/ui/main.qml:491
+#: package/contents/ui/main.qml:319 package/contents/ui/main.qml:515
 msgctxt "@info search keyword"
 msgid "conflict"
 msgstr "冲突"
 
-#: package/contents/ui/main.qml:327
+#: package/contents/ui/main.qml:332
 msgctxt "@title section of the most useful desktop shortcuts"
 msgid "Essentials"
 msgstr "常用快捷键"
 
-#: package/contents/ui/main.qml:341
+#: package/contents/ui/main.qml:346
 msgid ""
 "Press its key to use it. It cannot be run from here: its effect cannot be "
 "undone."
 msgstr "该操作无法撤销，不能从这里执行。请直接按快捷键。"
 
-#: package/contents/ui/main.qml:342
+#: package/contents/ui/main.qml:347
 msgid ""
 "Press its key in the window to use it. It cannot be run from here: it acts "
 "on what is selected there, which cannot be seen from here."
 msgstr "该操作会影响原窗口中的选中内容。请先确认选中内容，再在原窗口按快捷键。"
 
-#: package/contents/ui/main.qml:343
+#: package/contents/ui/main.qml:348
 msgid "Several %1 windows are open: press the key in the window you want."
 msgstr "%1 打开了多个窗口，请在目标窗口中按快捷键。"
 
-#: package/contents/ui/main.qml:344
+#: package/contents/ui/main.qml:349
 msgid "Not available right now in %1."
 msgstr "此操作在 %1 中暂不可用。"
 
-#: package/contents/ui/main.qml:354
+#: package/contents/ui/main.qml:359
 msgid "Same key as: %1"
 msgstr "与以下操作的快捷键相同：%1"
 
-#: package/contents/ui/main.qml:373
+#: package/contents/ui/main.qml:378
 msgid "Taken by the desktop shortcut: %1"
 msgstr "该按键已被桌面快捷键占用：%1"
 
-#: package/contents/ui/main.qml:474
+#: package/contents/ui/main.qml:391
+msgid ""
+"Cheat sheet entry: press its key in the application. It cannot be run from "
+"here."
+msgstr "速查表条目：请在应用中按对应快捷键；不能从这里执行。"
+
+#: package/contents/ui/main.qml:498
 msgid "Search actions and keys…"
 msgstr "搜索操作、应用或快捷键…"
 
-#: package/contents/ui/main.qml:490
+#: package/contents/ui/main.qml:514
 msgid "%1 conflict"
 msgid_plural "%1 conflicts"
 msgstr[0] "%1 处冲突"
 
-#: package/contents/ui/main.qml:492
+#: package/contents/ui/main.qml:516
 msgid "Keys bound to more than one action. Click to list them."
 msgstr "同一快捷键绑定了多个操作，点击查看冲突列表。"
 
-#: package/contents/ui/main.qml:498
+#: package/contents/ui/main.qml:522
 msgid "%1 result"
 msgid_plural "%1 results"
 msgstr[0] "%1 条结果"
 
-#: package/contents/ui/main.qml:504
+#: package/contents/ui/main.qml:528
 msgid "Refresh shortcuts"
 msgstr "刷新快捷键"
 
-#: package/contents/ui/main.qml:514
+#: package/contents/ui/main.qml:538
 msgid "Allow running actions by click or Enter until closed"
 msgstr "允许单击或按回车执行操作（仅本次打开有效）"
 
-#: package/contents/ui/main.qml:525
+#: package/contents/ui/main.qml:549
 msgctxt "@info:tooltip"
 msgid "Keep Open"
 msgstr "保持打开"
 
-#: package/contents/ui/main.qml:556
+#: package/contents/ui/main.qml:580
 msgid "Change Shortcut…"
 msgstr "更改快捷键…"
 
-#: package/contents/ui/main.qml:577
+#: package/contents/ui/main.qml:601
 msgid "Some shortcuts could not be read. Refresh to try again."
 msgstr "部分快捷键读取失败，请点击刷新重试。"
 
-#: package/contents/ui/main.qml:589
+#: package/contents/ui/main.qml:608
+msgid "Cheat sheet configuration is invalid: %1"
+msgstr "速查表配置无效：%1"
+
+#: package/contents/ui/main.qml:620
 msgid "Could not read the shortcuts"
 msgstr "无法读取快捷键"
 
-#: package/contents/ui/main.qml:590
+#: package/contents/ui/main.qml:621
 msgid "No matching shortcut"
 msgstr "没有匹配的快捷键"

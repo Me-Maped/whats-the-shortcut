@@ -3,7 +3,8 @@
 
 // What's the Shortcut? — one list of shortcuts: the desktop's (KGlobalAccel), plus those of
 // the active application (KXmlGui apps, read over D-Bus) merged into that app's section,
-// shown first, then the Essentials (essentials.js).
+// shown first, then the Essentials (essentials.js), then the desktop groups and finally
+// the cheat sheets (cheatsheets.js): grouped, read-only references that are never run.
 // Open it with the widget's own global shortcut (widget settings -> Keyboard Shortcuts).
 // Opt in to run actions by click or Enter; right-click (or Menu key) to change a
 // shortcut. A key bound twice, or an app key taken by a desktop shortcut, is flagged.
@@ -18,6 +19,7 @@ import org.kde.kcmutils as KCMUtils
 import org.kde.taskmanager as TaskManager
 import "essentials.js" as Essentials
 import "chinese.js" as Chinese
+import "cheatsheets.js" as Cheatsheets
 
 PlasmoidItem {
     id: root
@@ -28,6 +30,8 @@ PlasmoidItem {
     property bool pinned: false
     property bool allowExecution: false
     readonly property bool chinese: Chinese.simplified(Qt.uiLanguage || Qt.locale().name)
+    // Cheat sheet JSON configured in the widget settings; empty uses the built-in list.
+    readonly property string cheatsheetConfig: (Plasmoid.configuration && Plasmoid.configuration.cheatsheets) || ""
     hideOnWindowDeactivate: !pinned
 
     GlobalShortcuts {
@@ -296,6 +300,7 @@ PlasmoidItem {
         property int conflictCount: 0
         // Title of the active application's section, "" when it has no shortcut at all.
         property string appSection: ""
+        property string cheatsheetError: ""
         property var rows: []
         property var matches: []
         property bool dirty: true
@@ -379,6 +384,23 @@ PlasmoidItem {
                             // Triggered over D-Bus in the app: the focus does not matter.
                             pinnedBehaviour: "none" })
             }
+            // Cheat sheets: lookup-only rows, grouped by configured sections. They do not
+            // take part in conflict detection: their keys only act inside their application.
+            const sheets = Cheatsheets.parse(root.cheatsheetConfig, root.chinese)
+            cheatsheetError = sheets.error
+            const sheetTip = i18n("Cheat sheet entry: press its key in the application. It cannot be run from here.")
+            for (const s of sheets.entries) {
+                const keysText = root.chinese ? s.keys.map(Chinese.keyText).join("\n") : s.keys.join("\n")
+                const hay = [s.name, s.originalName, s.app, s.group, s.groupOriginal,
+                             s.section, s.keys.join(" "), keysText].join(" ").toLowerCase()
+                rest.push({ kind: "sheet", section: s.section, name: s.name,
+                            keysText,
+                            conflictTip: "", hay,
+                            path: "", actionId: s.id,
+                            component: "", service: "",
+                            blockedTip: sheetTip,
+                            pinnedBehaviour: "none" })
+            }
             rows = first.concat(essentials.filter(e => e), rest)
             conflictCount = count
             appSection = appTitle
@@ -441,6 +463,7 @@ PlasmoidItem {
             target: root
             function onBusyChanged() { Qt.callLater(full.sync) }
             function onViewActiveChanged() { if (root.viewActive) Qt.callLater(full.sync) }
+            function onCheatsheetConfigChanged() { full.dirty = true; Qt.callLater(full.sync) }
             function onExpandedChanged() {
                 if (!root.expanded) return
                 if (!root.reopening) search.text = ""
@@ -452,6 +475,7 @@ PlasmoidItem {
             if (!root.allowExecution || !root.viewActive || root.busy || dirty || searchDelay.running
                 || appShortcuts.key !== root.windowKey || i < 0 || i >= shown.count) return
             const e = shown.get(i)
+            if (e.kind !== "desktop" && e.kind !== "app") return   // cheat sheets are lookup-only
             if (e.blockedTip !== "") return       // the row's tooltip says why
             const kind = e.kind, path = e.path, actionId = e.actionId, service = e.service
             if (kind === "app" && (appShortcuts.failed || !service || appShortcuts.ambiguous)) return
@@ -577,6 +601,13 @@ PlasmoidItem {
                 text: i18n("Some shortcuts could not be read. Refresh to try again.")
             }
 
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                type: Kirigami.MessageType.Warning
+                visible: !root.busy && full.cheatsheetError !== ""
+                text: i18n("Cheat sheet configuration is invalid: %1", full.cheatsheetError)
+            }
+
             ShortcutList {
                 id: list
                 Layout.fillWidth: true
@@ -593,6 +624,7 @@ PlasmoidItem {
                 onMenuRequested: (i, from, at) => {
                     if (!root.viewActive || full.dirty || searchDelay.running || i < 0 || i >= shown.count) return
                     const e = shown.get(i)
+                    if (e.kind !== "desktop" && e.kind !== "app") return   // no shortcut to change
                     rowMenu.forApp = e.kind === "app"
                     rowMenu.windowKey = root.windowKey
                     rowMenu.component = e.component

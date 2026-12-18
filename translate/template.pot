@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: What's the Shortcut? 0.1\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-17 15:48+0800\n"
+"POT-Creation-Date: 2026-12-18 13:49+0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,6 +17,10 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: package/contents/config/config.qml:9
+msgid "Cheat Sheets"
+msgstr ""
 
 #: package/contents/ui/GlobalShortcuts.qml:47
 msgid "The KGlobalAccel service did not answer."
@@ -32,126 +36,152 @@ msgctxt "@info:accessible between two alternative shortcuts"
 msgid "or"
 msgstr ""
 
-#: package/contents/ui/main.qml:38
-msgid "Switch Between Windows"
+#: package/contents/ui/config/ConfigCheatsheets.qml:65
+msgid "Invalid configuration: %1"
 msgstr ""
 
-#: package/contents/ui/main.qml:39
-msgid "Virtual Desktops and Screens"
+#: package/contents/ui/config/ConfigCheatsheets.qml:73
+msgid ""
+"JSON groups: each needs \"app\", \"group\" and \"entries\"; each entry needs "
+"\"name\" and \"keys\". Keys use + between modifiers and \", \" between "
+"successive keys. Leave empty or restore the built-in sheets to use the "
+"default micro and nvim lists. Changes are saved with the widget settings."
 msgstr ""
 
-#: package/contents/ui/main.qml:40
-msgid "Windows"
-msgstr ""
-
-#: package/contents/ui/main.qml:41
-msgid "Tiling"
+#: package/contents/ui/config/ConfigCheatsheets.qml:77
+msgid "Restore Built-in Cheat Sheets"
 msgstr ""
 
 #: package/contents/ui/main.qml:42
-msgid "Move Window to Desktop or Screen"
+msgid "Switch Between Windows"
 msgstr ""
 
 #: package/contents/ui/main.qml:43
-msgid "Overview and Effects"
+msgid "Virtual Desktops and Screens"
 msgstr ""
 
 #: package/contents/ui/main.qml:44
-msgid "Zoom and Pointer"
+msgid "Windows"
 msgstr ""
 
 #: package/contents/ui/main.qml:45
-msgid "Window Manager: Other"
+msgid "Tiling"
+msgstr ""
+
+#: package/contents/ui/main.qml:46
+msgid "Move Window to Desktop or Screen"
 msgstr ""
 
 #: package/contents/ui/main.qml:47
+msgid "Overview and Effects"
+msgstr ""
+
+#: package/contents/ui/main.qml:48
+msgid "Zoom and Pointer"
+msgstr ""
+
+#: package/contents/ui/main.qml:49
+msgid "Window Manager: Other"
+msgstr ""
+
+#: package/contents/ui/main.qml:51
 msgctxt "@item global shortcut that starts an app"
 msgid "Launch %1"
 msgstr ""
 
-#: package/contents/ui/main.qml:314 package/contents/ui/main.qml:491
+#: package/contents/ui/main.qml:319 package/contents/ui/main.qml:515
 msgctxt "@info search keyword"
 msgid "conflict"
 msgstr ""
 
-#: package/contents/ui/main.qml:327
+#: package/contents/ui/main.qml:332
 msgctxt "@title section of the most useful desktop shortcuts"
 msgid "Essentials"
 msgstr ""
 
-#: package/contents/ui/main.qml:341
+#: package/contents/ui/main.qml:346
 msgid ""
 "Press its key to use it. It cannot be run from here: its effect cannot be "
 "undone."
 msgstr ""
 
-#: package/contents/ui/main.qml:342
+#: package/contents/ui/main.qml:347
 msgid ""
 "Press its key in the window to use it. It cannot be run from here: it acts "
 "on what is selected there, which cannot be seen from here."
 msgstr ""
 
-#: package/contents/ui/main.qml:343
+#: package/contents/ui/main.qml:348
 msgid "Several %1 windows are open: press the key in the window you want."
 msgstr ""
 
-#: package/contents/ui/main.qml:344
+#: package/contents/ui/main.qml:349
 msgid "Not available right now in %1."
 msgstr ""
 
-#: package/contents/ui/main.qml:354
+#: package/contents/ui/main.qml:359
 msgid "Same key as: %1"
 msgstr ""
 
-#: package/contents/ui/main.qml:373
+#: package/contents/ui/main.qml:378
 msgid "Taken by the desktop shortcut: %1"
 msgstr ""
 
-#: package/contents/ui/main.qml:474
+#: package/contents/ui/main.qml:391
+msgid ""
+"Cheat sheet entry: press its key in the application. It cannot be run from "
+"here."
+msgstr ""
+
+#: package/contents/ui/main.qml:498
 msgid "Search actions and keys…"
 msgstr ""
 
-#: package/contents/ui/main.qml:490
+#: package/contents/ui/main.qml:514
 msgid "%1 conflict"
 msgid_plural "%1 conflicts"
 msgstr[0] ""
 msgstr[1] ""
 
-#: package/contents/ui/main.qml:492
+#: package/contents/ui/main.qml:516
 msgid "Keys bound to more than one action. Click to list them."
 msgstr ""
 
-#: package/contents/ui/main.qml:498
+#: package/contents/ui/main.qml:522
 msgid "%1 result"
 msgid_plural "%1 results"
 msgstr[0] ""
 msgstr[1] ""
 
-#: package/contents/ui/main.qml:504
+#: package/contents/ui/main.qml:528
 msgid "Refresh shortcuts"
 msgstr ""
 
-#: package/contents/ui/main.qml:514
+#: package/contents/ui/main.qml:538
 msgid "Allow running actions by click or Enter until closed"
 msgstr ""
 
-#: package/contents/ui/main.qml:525
+#: package/contents/ui/main.qml:549
 msgctxt "@info:tooltip"
 msgid "Keep Open"
 msgstr ""
 
-#: package/contents/ui/main.qml:556
+#: package/contents/ui/main.qml:580
 msgid "Change Shortcut…"
 msgstr ""
 
-#: package/contents/ui/main.qml:577
+#: package/contents/ui/main.qml:601
 msgid "Some shortcuts could not be read. Refresh to try again."
 msgstr ""
 
-#: package/contents/ui/main.qml:589
+#: package/contents/ui/main.qml:608
+msgid "Cheat sheet configuration is invalid: %1"
+msgstr ""
+
+#: package/contents/ui/main.qml:620
 msgid "Could not read the shortcuts"
 msgstr ""
 
-#: package/contents/ui/main.qml:590
+#: package/contents/ui/main.qml:621
 msgid "No matching shortcut"
 msgstr ""
